@@ -139,9 +139,9 @@ func checkCSP(h http.Header, _ bool) Result {
 	}
 	switch {
 	case len(scriptIssues) > 0:
-		return result(name, 25, 0.5, v, strings.Join(append(scriptIssues, otherIssues...), "; "), "Fix: "+strings.Join(fixes, "; "))
+		return result(name, 25, 0.5, v, strings.Join(append(scriptIssues, otherIssues...), "; "), strings.Join(fixes, "; "))
 	case len(otherIssues) > 0:
-		return result(name, 25, 0.75, v, strings.Join(otherIssues, "; "), "Fix: "+strings.Join(fixes, "; "))
+		return result(name, 25, 0.75, v, strings.Join(otherIssues, "; "), strings.Join(fixes, "; "))
 	}
 	return result(name, 25, 1, v, "policy restricts script sources", "")
 }

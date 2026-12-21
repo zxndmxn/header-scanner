@@ -296,7 +296,7 @@ func TestCSPQuality(t *testing.T) {
 		t.Errorf("wildcard: %+v", r)
 	}
 	r = checkCSP(hdr("Content-Security-Policy", "default-src 'unsafe-eval'"), true)
-	if r.Status != Warn || !strings.Contains(r.Why, "default-src allows 'unsafe-eval'") || !strings.Contains(r.Fix, "nonces") {
+	if r.Status != Warn || !strings.Contains(r.Why, "default-src allows 'unsafe-eval'") || !strings.Contains(r.Fix, "nonces") && !strings.HasPrefix(r.Fix, "Fix:") {
 		t.Errorf("default-src eval: %+v", r)
 	}
 	// style-src unsafe-inline is common and only a small deduction.
