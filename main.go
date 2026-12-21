@@ -33,6 +33,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		file     = fs.String("file", "", "read URLs from `path` (one per line, # comments), - for stdin")
 		minGrade = fs.String("min-grade", "B", "lowest passing grade, A to F")
 		timeout  = fs.Duration("timeout", 10*time.Second, "per-request timeout")
+		follow   = fs.Bool("follow", true, "follow redirects; --follow=false grades the first response")
 		ver      = fs.Bool("version", false, "print version")
 	)
 	fs.Usage = func() {
@@ -73,7 +74,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var reports []*scanner.Report
 	var failures []failure
 	for _, u := range urls {
-		rep, err := scanner.Scan(context.Background(), u, *timeout)
+		rep, err := scanner.Scan(context.Background(), u, *timeout, *follow)
 		if err != nil {
 			failures = append(failures, failure{u, err.Error()})
 			if !*asJSON {

@@ -3,6 +3,7 @@ package scanner
 
 import (
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -33,6 +34,7 @@ type checkFn func(h http.Header, https bool) Result
 var checks = []checkFn{
 	checkHSTS, checkCSP, checkFraming, checkNosniff,
 	checkReferrer, checkPermissions, checkCOOP, checkCORP,
+	checkCookies, checkServerLeak, checkPoweredBy,
 }
 
 func result(name string, max int, frac float64, value, why, fix string) Result {
@@ -103,21 +105,43 @@ func checkCSP(h http.Header, _ bool) Result {
 		return result(name, 25, 0, v, "header missing; no browser-enforced limit on script and resource origins", "Add: "+fix)
 	}
 	d := parseCSP(v)
-	src, ok := d["script-src"]
-	if !ok {
-		src, ok = d["default-src"]
+	def, hasDef := d["default-src"]
+	script, hasScript := d["script-src"]
+	if !hasScript {
+		script, hasScript = def, hasDef
 	}
-	if !ok {
+	if !hasScript {
 		return result(name, 25, 0.5, v, "policy sets neither default-src nor script-src", "Add default-src 'self' as a baseline: "+fix)
 	}
-	for _, s := range src {
-		l := strings.ToLower(s)
-		switch {
-		case l == "'unsafe-inline'" || l == "'unsafe-eval'":
-			return result(name, 25, 0.5, v, "script policy allows "+s+", which defeats XSS protection", "Remove "+s+" and use nonces or hashes for inline scripts")
-		case l == "*" || l == "http:" || l == "https:" || l == "data:":
-			return result(name, 25, 0.5, v, "script policy allows any origin via "+s, "Replace "+s+" with explicit trusted origins or 'self'")
+	var scriptIssues, otherIssues, fixes []string
+	flag := func(dir string, srcs []string, into *[]string) {
+		for _, s := range srcs {
+			switch l := strings.ToLower(s); l {
+			case "'unsafe-inline'", "'unsafe-eval'":
+				*into = append(*into, dir+" allows "+s)
+				fixes = append(fixes, "remove "+s+" from "+dir+" (use nonces or hashes)")
+			case "*", "http:", "https:", "data:":
+				*into = append(*into, dir+" allows any origin via "+s)
+				fixes = append(fixes, "replace "+s+" in "+dir+" with explicit origins or 'self'")
+			}
 		}
+	}
+	scriptDir := "script-src"
+	if _, ok := d["script-src"]; !ok {
+		scriptDir = "default-src"
+	}
+	flag(scriptDir, script, &scriptIssues)
+	if st, ok := d["style-src"]; ok {
+		flag("style-src", st, &otherIssues)
+	}
+	if ob, ok := d["object-src"]; ok {
+		flag("object-src", ob, &otherIssues)
+	}
+	switch {
+	case len(scriptIssues) > 0:
+		return result(name, 25, 0.5, v, strings.Join(append(scriptIssues, otherIssues...), "; "), "Fix: "+strings.Join(fixes, "; "))
+	case len(otherIssues) > 0:
+		return result(name, 25, 0.75, v, strings.Join(otherIssues, "; "), "Fix: "+strings.Join(fixes, "; "))
 	}
 	return result(name, 25, 1, v, "policy restricts script sources", "")
 }
@@ -214,3 +238,52 @@ func checkCORP(h http.Header, _ bool) Result {
 	}
 	return result(name, 5, 0, v, "unrecognised value", "Use: "+fix)
 }
+
+// checkCookies grades Secure, HttpOnly and SameSite on every Set-Cookie.
+// It only counts (10 points) when the response sets cookies.
+func checkCookies(h http.Header, https bool) Result {
+	const name = "Set-Cookie flags"
+	cookies := (&http.Response{Header: h}).Cookies()
+	if len(cookies) == 0 {
+		return Result{} // not applicable
+	}
+	var frac float64
+	var bad []string
+	for _, c := range cookies {
+		var miss []string
+		if !c.Secure || !https {
+			miss = append(miss, "Secure")
+		}
+		if !c.HttpOnly {
+			miss = append(miss, "HttpOnly")
+		}
+		if c.SameSite == 0 || c.SameSite == http.SameSiteDefaultMode || (c.SameSite == http.SameSiteNoneMode && !c.Secure) {
+			miss = append(miss, "SameSite=Lax|Strict")
+		}
+		frac += float64(3-len(miss)) / 3
+		if len(miss) > 0 {
+			bad = append(bad, c.Name+" (missing "+strings.Join(miss, ", ")+")")
+		}
+	}
+	frac /= float64(len(cookies))
+	if len(bad) == 0 {
+		return result(name, 10, 1, "", "every cookie has Secure, HttpOnly and SameSite", "")
+	}
+	return result(name, 10, frac, "", "weak cookies: "+strings.Join(bad, "; "),
+		"Set-Cookie: <name>=<value>; Secure; HttpOnly; SameSite=Lax   (drop HttpOnly only if scripts must read the cookie)")
+}
+
+var versionRe = regexp.MustCompile(`[0-9]+\.[0-9]+`)
+
+func leak(h http.Header, name string) Result {
+	v := get(h, name)
+	if v == "" || !versionRe.MatchString(v) {
+		return Result{}
+	}
+	fix := "Remove or genericise the " + name + " header at the web server or proxy"
+	return Result{Name: name + " version", Status: Warn, Max: 0, Value: v,
+		Why: "discloses software and version, which helps attackers pick exploits (no points)", Fix: fix}
+}
+
+func checkServerLeak(h http.Header, _ bool) Result { return leak(h, "Server") }
+func checkPoweredBy(h http.Header, _ bool) Result  { return leak(h, "X-Powered-By") }

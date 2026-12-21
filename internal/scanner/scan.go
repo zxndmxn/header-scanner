@@ -37,14 +37,18 @@ func Grade(score int) string {
 
 // Evaluate grades a header set. https says whether the final URL used TLS.
 func Evaluate(h http.Header, https bool) (int, string, []Result) {
-	var total float64
+	var total, max float64
 	rs := make([]Result, 0, len(checks))
 	for _, c := range checks {
 		r := c(h, https)
+		if r.Name == "" { // check not applicable
+			continue
+		}
 		total += r.Points
+		max += float64(r.Max)
 		rs = append(rs, r)
 	}
-	score := int(total + 0.5)
+	score := int(total*100/max + 0.5)
 	return score, Grade(score), rs
 }
 
@@ -70,8 +74,8 @@ func Normalize(raw string) (string, error) {
 	return u.String(), nil
 }
 
-// Scan fetches raw (following redirects) and grades the final response.
-func Scan(ctx context.Context, raw string, timeout time.Duration) (*Report, error) {
+// Scan fetches raw and grades the final response, or the first one if follow is false.
+func Scan(ctx context.Context, raw string, timeout time.Duration, follow bool) (*Report, error) {
 	target, err := Normalize(raw)
 	if err != nil {
 		return nil, err
@@ -79,6 +83,9 @@ func Scan(ctx context.Context, raw string, timeout time.Duration) (*Report, erro
 	client := &http.Client{
 		Timeout: timeout,
 		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+			if !follow {
+				return http.ErrUseLastResponse
+			}
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")
 			}
