@@ -1,5 +1,7 @@
 # header-scanner
 
+By [zxndmxn](https://github.com/zxndmxn) · [kamas.dev](https://kamas.dev)
+
 Grades a website's HTTP security headers from A to F and tells you the exact header to add for each miss. A single static binary with no dependencies and no telemetry.
 
 ```
