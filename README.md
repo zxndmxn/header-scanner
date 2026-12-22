@@ -2,7 +2,7 @@
 
 Scan a URL and grade its HTTP security headers, A to F, with the exact fix for each miss.
 
-**Language:** Go · **Interface:** CLI only · **Status:** v0.2
+**Language:** Go · **Interface:** CLI only · **Status:** v0.2.1
 
 ## Usage
 
@@ -13,10 +13,13 @@ header-scanner [flags] URL...
   --min-grade B       lowest passing grade, A to F
   --timeout 10s       per-request timeout
   --follow=false      grade the first response instead of the redirect target
+  --no-color          disable colour (also off when piped, with NO_COLOR set, or TERM=dumb)
   --version
 ```
 
 A URL without a scheme is treated as https. Redirects are followed (max 10) and the final response is graded. Only response headers are read; the body is never downloaded.
+
+Output is coloured only on a terminal. `--json` is never coloured.
 
 **Exit codes:** `0` every URL at or above `--min-grade`, `1` at least one below it, `2` usage or fetch error.
 

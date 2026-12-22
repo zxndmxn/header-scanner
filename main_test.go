@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -114,5 +117,78 @@ func TestFollowFlag(t *testing.T) {
 	json.Unmarshal([]byte(out2), &b)
 	if a.Status != 200 || a.FinalURL != srv.URL+"/b" || b.Status != 302 || b.FinalURL != srv.URL+"/a" {
 		t.Errorf("followed=%+v first=%+v", a, b)
+	}
+}
+
+func withTTY(t *testing.T, on bool) {
+	t.Helper()
+	old := isTTY
+	isTTY = func(io.Writer) bool { return on }
+	t.Cleanup(func() { isTTY = old })
+}
+
+var ansi = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+func TestColour(t *testing.T) {
+	s := site(t, false)
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm-256color")
+
+	withTTY(t, false)
+	_, plain, _ := do(s.URL)
+	if strings.Contains(plain, "\x1b") {
+		t.Fatal("piped output must have no escape codes")
+	}
+
+	withTTY(t, true)
+	_, col, _ := do(s.URL)
+	for _, want := range []string{
+		"\x1b[38;2;135;175;215m" + s.URL,   // URL blue
+		"Grade \x1b[1mF\x1b[22m",           // bold grade letter
+		"\x1b[38;5;203m[FAIL]",             // fail red
+		"\x1b[38;5;245m         fix: Add:", // dim fix
+	} {
+		if !strings.Contains(col, want) {
+			t.Errorf("missing %q in %q", want, col)
+		}
+	}
+	mixed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'self' 'unsafe-inline'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+	}))
+	defer mixed.Close()
+	_, good, _ := do(mixed.URL)
+	if !strings.Contains(good, "\x1b[38;5;78m[PASS]") || !strings.Contains(good, "\x1b[38;5;214m[WARN]") {
+		t.Errorf("pass green / warn amber missing: %q", good)
+	}
+	if ansi.ReplaceAllString(col, "") != plain {
+		t.Errorf("colour changed layout:\n%q\n%q", ansi.ReplaceAllString(col, ""), plain)
+	}
+
+	if _, out, _ := do("--no-color", s.URL); strings.Contains(out, "\x1b") {
+		t.Error("--no-color must disable colour")
+	}
+	t.Setenv("NO_COLOR", "1")
+	if _, out, _ := do(s.URL); strings.Contains(out, "\x1b") {
+		t.Error("NO_COLOR must disable colour")
+	}
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "dumb")
+	if _, out, _ := do(s.URL); strings.Contains(out, "\x1b") {
+		t.Error("TERM=dumb must disable colour")
+	}
+}
+
+func TestJSONNeverColoured(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm")
+	withTTY(t, true)
+	_, out, _ := do("--json", site(t, false).URL)
+	if strings.Contains(out, "\x1b") {
+		t.Error("--json must never contain escapes")
+	}
+	var v map[string]any
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		t.Fatal(err)
 	}
 }

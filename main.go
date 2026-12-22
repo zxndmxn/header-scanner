@@ -17,6 +17,21 @@ import (
 
 var version = "dev"
 
+// isTTY reports whether w is a terminal. Tests replace it.
+var isTTY = func(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// useColor: only on a terminal, never with --no-color, NO_COLOR (any non-empty value) or TERM=dumb.
+func useColor(w io.Writer, noColorFlag bool) bool {
+	return !noColorFlag && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" && isTTY(w)
+}
+
 type failure struct {
 	URL   string `json:"url"`
 	Error string `json:"error"`
@@ -34,6 +49,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		minGrade = fs.String("min-grade", "B", "lowest passing grade, A to F")
 		timeout  = fs.Duration("timeout", 10*time.Second, "per-request timeout")
 		follow   = fs.Bool("follow", true, "follow redirects; --follow=false grades the first response")
+		noColor  = fs.Bool("no-color", false, "disable colour (also off when piped or NO_COLOR is set)")
 		ver      = fs.Bool("version", false, "print version")
 	)
 	fs.Usage = func() {
@@ -70,6 +86,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	color := useColor(stdout, *noColor)
 	code := 0
 	var reports []*scanner.Report
 	var failures []failure
@@ -88,7 +105,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			code = 1
 		}
 		if !*asJSON {
-			scanner.WriteText(stdout, rep)
+			scanner.WriteText(stdout, rep, color)
 		}
 	}
 	if *asJSON {
