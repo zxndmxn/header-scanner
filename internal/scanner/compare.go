@@ -39,12 +39,16 @@ func LoadReports(r io.Reader) ([]Report, error) {
 		return nil, fmt.Errorf("not a header-scanner --json file: %w", err)
 	}
 	if batch.Reports != nil {
+		for i := range batch.Reports {
+			batch.Reports[i].sanitize()
+		}
 		return batch.Reports, nil
 	}
 	var one Report
 	if err := json.Unmarshal(data, &one); err != nil || one.URL == "" || one.Grade == "" {
 		return nil, fmt.Errorf("not a header-scanner --json file")
 	}
+	one.sanitize()
 	return []Report{one}, nil
 }
 

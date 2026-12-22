@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -16,6 +17,33 @@ import (
 )
 
 var version = "dev"
+
+// maxLine is the longest line accepted from --file.
+const maxLine = 8192
+
+// buildVersion prefers the -ldflags value, then the module version that
+// "go install ...@vX.Y.Z" and a tagged checkout record.
+func buildVersion() string {
+	if version == "dev" {
+		if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+			return bi.Main.Version
+		}
+	}
+	return version
+}
+
+// cleanWriter strips control characters from the flag package's messages,
+// which quote arguments as given.
+type cleanWriter struct{ w io.Writer }
+
+func (c cleanWriter) Write(p []byte) (int, error) {
+	lines := strings.Split(string(p), "\n")
+	for i, l := range lines {
+		lines[i] = scanner.Clean(strings.ReplaceAll(l, "\t", "    "), 2048)
+	}
+	_, err := io.WriteString(c.w, strings.Join(lines, "\n"))
+	return len(p), err
+}
 
 // isTTY reports whether w is a terminal. Tests replace it.
 var isTTY = func(w io.Writer) bool {
@@ -42,7 +70,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 // Exit codes: 0 all at or above --min-grade, 1 a grade below it, 2 usage or fetch error.
 func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("header-scanner", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs.SetOutput(cleanWriter{stderr})
 	var (
 		asJSON   = fs.Bool("json", false, "emit JSON")
 		file     = fs.String("file", "", "read URLs from `path` (one per line, # comments), - for stdin")
@@ -74,9 +102,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if *ver {
-		fmt.Fprintln(stdout, "header-scanner", version)
+		fmt.Fprintln(stdout, "header-scanner", buildVersion())
 		return 0
 	}
+	if *timeout < 0 {
+		fmt.Fprintln(stderr, "--timeout cannot be negative")
+		return 2
+	}
+	for _, a := range fs.Args() {
+		if len(a) > 1 && a[0] == '-' {
+			fmt.Fprintf(stderr, "flags go before URLs: %q\n", a)
+			return 2
+		}
+	}
+	scanner.Version = buildVersion()
 	min := strings.ToUpper(*minGrade)
 	if len(min) != 1 || !strings.Contains("ABCDF", min) {
 		fmt.Fprintf(stderr, "invalid --min-grade %q\n", *minGrade)
@@ -95,21 +134,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 			f.Close()
 		}
 		if err != nil {
-			fmt.Fprintln(stderr, "error:", err)
+			fmt.Fprintln(stderr, "error:", scanner.CleanError(err.Error()))
 			return 2
 		}
 	}
 
 	urls := fs.Args()
+	var failures []failure
 	if *file != "" {
-		more, err := readURLs(*file)
+		more, skipped, err := readURLs(*file)
 		if err != nil {
-			fmt.Fprintln(stderr, "error:", err)
+			fmt.Fprintln(stderr, "error:", scanner.CleanError(err.Error()))
 			return 2
 		}
 		urls = append(urls, more...)
+		failures = skipped
 	}
-	if len(urls) == 0 {
+	total := len(urls) + len(failures)
+	if total == 0 {
 		fs.Usage()
 		return 2
 	}
@@ -117,13 +159,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 	color := useColor(stdout, *noColor)
 	code := 0
 	var reports []*scanner.Report
-	var failures []failure
+	for _, f := range failures {
+		code = 2
+		if !*asJSON {
+			fmt.Fprintf(stderr, "%s: error: %s\n", f.URL, f.Error)
+		}
+	}
 	for _, u := range urls {
 		rep, err := scanner.Scan(context.Background(), u, *timeout, *follow)
 		if err != nil {
-			failures = append(failures, failure{u, err.Error()})
+			f := failure{scanner.RedactURL(u), scanner.CleanError(err.Error())}
+			failures = append(failures, f)
 			if !*asJSON {
-				fmt.Fprintf(stderr, "%s: error: %v\n", u, err)
+				fmt.Fprintf(stderr, "%s: error: %s\n", f.URL, f.Error)
 			}
 			code = 2
 			continue
@@ -150,9 +198,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			v = map[string]any{"summary": scanner.Summarize(reports), "errors": failures}
 		case *compare != "":
 			v = map[string]any{"compare": diffs, "not_rescanned": dropped, "errors": failures}
-		case len(urls) == 1 && len(reports) == 1:
+		case total == 1 && len(reports) == 1:
 			v = reports[0]
-		case len(urls) == 1:
+		case total == 1:
 			v = failures[0]
 		default:
 			v = map[string]any{"reports": reports, "errors": failures}
@@ -170,24 +218,39 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return code
 }
 
-func readURLs(path string) ([]string, error) {
+// readURLs reads one URL per line. A line over maxLine is reported by number
+// and skipped, so it does not end the batch.
+func readURLs(path string) (urls []string, skipped []failure, err error) {
 	var r io.Reader = os.Stdin
+	name := "stdin"
 	if path != "-" {
 		f, err := os.Open(path)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		defer f.Close()
-		r = f
+		r, name = f, scanner.Clean(path, 200)
 	}
-	var out []string
-	sc := bufio.NewScanner(r)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+	br := bufio.NewReaderSize(r, maxLine)
+	for n := 1; ; n++ {
+		b, more, err := br.ReadLine()
+		if err == io.EOF {
+			return urls, skipped, nil
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if more {
+			for more && err == nil {
+				_, more, err = br.ReadLine()
+			}
+			skipped = append(skipped, failure{fmt.Sprintf("%s line %d", name, n), fmt.Sprintf("line longer than %d bytes, skipped", maxLine)})
+			continue
+		}
+		line := strings.TrimSpace(string(b))
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		out = append(out, line)
+		urls = append(urls, line)
 	}
-	return out, sc.Err()
 }

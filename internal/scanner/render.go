@@ -41,7 +41,7 @@ func WriteText(w io.Writer, r *Report, color bool) {
 		tag := "[" + map[Status]string{Pass: "PASS", Warn: "WARN", Fail: "FAIL"}[c.Status] + "]"
 		tag = paint(color, map[Status]string{Pass: green, Warn: amber, Fail: red}[c.Status], tag)
 		if c.Max == 0 {
-			fmt.Fprintf(w, "  %s %-34s %s\n", tag, c.Name, c.Value)
+			fmt.Fprintf(w, "  %s %-34s %s\n", tag, c.Name, Clean(c.Value, maxShown))
 		} else {
 			fmt.Fprintf(w, "  %s %-34s %g/%d\n", tag, c.Name, c.Points, c.Max)
 		}

@@ -20,6 +20,9 @@ type Report struct {
 	Results  []Result `json:"results"`
 }
 
+// Version is reported in the User-Agent. The CLI sets it.
+var Version = "dev"
+
 // Grade converts a 0-100 score to a letter.
 func Grade(score int) string {
 	switch {
@@ -63,6 +66,9 @@ func Normalize(raw string) (string, error) {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
+		if strings.Contains(raw, "@") { // the parse error would quote the password
+			return "", errors.New("invalid URL")
+		}
 		return "", err
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
@@ -96,15 +102,17 @@ func Scan(ctx context.Context, raw string, timeout time.Duration, follow bool) (
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "header-scanner/0.1 (+https://github.com/zxndmxn/header-scanner)")
+	req.Header.Set("User-Agent", "header-scanner/"+Version+" (+https://github.com/zxndmxn/header-scanner)")
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	resp.Body.Close() // headers only; the body is never read
 	score, grade, rs := Evaluate(resp.Header, resp.Request.URL.Scheme == "https")
-	return &Report{
+	rep := &Report{
 		URL: target, FinalURL: resp.Request.URL.String(), Status: resp.StatusCode,
 		Score: score, Grade: grade, Results: rs,
-	}, nil
+	}
+	rep.sanitize()
+	return rep, nil
 }
