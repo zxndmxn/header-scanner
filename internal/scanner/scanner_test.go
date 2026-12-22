@@ -74,7 +74,8 @@ func TestHSTS(t *testing.T) {
 		want  Status
 	}{
 		{"max-age=31536000", true, Pass},
-		{"max-age=3600", true, Warn},
+		{"max-age=3600", true, Fail},
+		{"max-age=15552000", true, Warn},
 		{"max-age=0", true, Fail},
 		{"includeSubDomains", true, Fail},
 		{"", true, Fail},

@@ -48,14 +48,40 @@ func result(name string, max int, frac float64, value, why, fix string) Result {
 	return Result{Name: name, Status: st, Points: float64(max) * frac, Max: max, Value: value, Why: why, Fix: fix}
 }
 
+// get joins the values of a header, dropping exact repeats.
 func get(h http.Header, k string) string {
+	var out []string
+	seen := map[string]bool{}
+	for _, v := range h.Values(k) {
+		if v = strings.TrimSpace(v); !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// raw joins every value, repeats included, the way a browser sees headers it
+// parses as a single item.
+func raw(h http.Header, k string) string {
 	return strings.TrimSpace(strings.Join(h.Values(k), ", "))
+}
+
+func tokens(v string) []string {
+	var out []string
+	for _, t := range strings.Split(v, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func checkHSTS(h http.Header, https bool) Result {
 	const name = "Strict-Transport-Security"
 	const fix = "Strict-Transport-Security: max-age=31536000; includeSubDomains"
-	v := get(h, name)
+	// RFC 6797 8.1: only the first STS header field is processed.
+	v := strings.TrimSpace(h.Get(name))
 	if !https {
 		return result(name, 20, 0, v, "final URL is plain HTTP, so HSTS is ignored by browsers", "Serve the site over HTTPS and send: "+fix)
 	}
@@ -77,7 +103,9 @@ func checkHSTS(h http.Header, https bool) Result {
 	case age == 0:
 		return result(name, 20, 0, v, "max-age=0 switches HSTS off", "Use: "+fix)
 	case age < 15552000:
-		return result(name, 20, 0.5, v, "max-age is under 180 days", "Raise max-age to at least 31536000: "+fix)
+		return result(name, 20, 0, v, "max-age is under 180 days", "Raise max-age to at least 31536000: "+fix)
+	case age < 31536000:
+		return result(name, 20, 0.5, v, "max-age is under 1 year", "Raise max-age to at least 31536000: "+fix)
 	}
 	return result(name, 20, 1, v, "HSTS enabled with a long max-age", "")
 }
@@ -97,6 +125,28 @@ func parseCSP(v string) map[string][]string {
 	return m
 }
 
+// policies returns every enforced CSP policy. Each header, and each
+// comma-separated part of one, is a separate policy.
+func policies(h http.Header) []map[string][]string {
+	var out []map[string][]string
+	for _, v := range h.Values("Content-Security-Policy") {
+		for _, p := range strings.Split(v, ",") {
+			if m := parseCSP(p); len(m) > 0 {
+				out = append(out, m)
+			}
+		}
+	}
+	return out
+}
+
+// wildcardRe matches a host source that allows every host, such as https://*.
+var wildcardRe = regexp.MustCompile(`^([a-z][a-z0-9+.-]*://)?\*(:(\*|[0-9]+))?(/.*)?$`)
+
+func isWildcard(src string) bool {
+	src = strings.ToLower(src)
+	return src == "http:" || src == "https:" || wildcardRe.MatchString(src)
+}
+
 func checkCSP(h http.Header, _ bool) Result {
 	const name = "Content-Security-Policy"
 	const fix = "Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
@@ -104,38 +154,58 @@ func checkCSP(h http.Header, _ bool) Result {
 	if v == "" {
 		return result(name, 25, 0, v, "header missing; no browser-enforced limit on script and resource origins", "Add: "+fix)
 	}
-	d := parseCSP(v)
+	// A resource must satisfy every policy, so the strictest one decides.
+	best := result(name, 25, 0.5, v, "policy sets neither default-src nor script-src", "Add default-src 'self' as a baseline: "+fix)
+	for i, d := range policies(h) {
+		if r := gradePolicy(name, v, fix, d); i == 0 || r.Points > best.Points {
+			best = r
+		}
+	}
+	return best
+}
+
+func gradePolicy(name, v, fix string, d map[string][]string) Result {
 	def, hasDef := d["default-src"]
 	script, hasScript := d["script-src"]
+	scriptDir := "script-src"
 	if !hasScript {
-		script, hasScript = def, hasDef
+		script, hasScript, scriptDir = def, hasDef, "default-src"
 	}
 	if !hasScript {
 		return result(name, 25, 0.5, v, "policy sets neither default-src nor script-src", "Add default-src 'self' as a baseline: "+fix)
 	}
 	var scriptIssues, otherIssues, fixes []string
-	flag := func(dir string, srcs []string, into *[]string) {
+	flag := func(dir string, srcs []string, isScript bool, into *[]string) {
+		var nonceOrHash, strict bool
 		for _, s := range srcs {
-			switch l := strings.ToLower(s); l {
-			case "'unsafe-inline'", "'unsafe-eval'":
+			l := strings.ToLower(s)
+			for _, p := range []string{"'nonce-", "'sha256-", "'sha384-", "'sha512-"} {
+				nonceOrHash = nonceOrHash || strings.HasPrefix(l, p)
+			}
+			strict = strict || (isScript && l == "'strict-dynamic'")
+		}
+		for _, s := range srcs {
+			switch l := strings.ToLower(s); {
+			case l == "'unsafe-inline'" && (nonceOrHash || strict):
+				// Browsers ignore it here.
+			case l == "'unsafe-inline'" || l == "'unsafe-eval'":
 				*into = append(*into, dir+" allows "+s)
 				fixes = append(fixes, "remove "+s+" from "+dir+" (use nonces or hashes)")
-			case "*", "http:", "https:", "data:":
+			case !strict && (l == "data:" || isWildcard(l)):
 				*into = append(*into, dir+" allows any origin via "+s)
 				fixes = append(fixes, "replace "+s+" in "+dir+" with explicit origins or 'self'")
 			}
 		}
 	}
-	scriptDir := "script-src"
-	if _, ok := d["script-src"]; !ok {
-		scriptDir = "default-src"
+	flag(scriptDir, script, true, &scriptIssues)
+	if el, ok := d["script-src-elem"]; ok {
+		flag("script-src-elem", el, true, &scriptIssues)
 	}
-	flag(scriptDir, script, &scriptIssues)
 	if st, ok := d["style-src"]; ok {
-		flag("style-src", st, &otherIssues)
+		flag("style-src", st, false, &otherIssues)
 	}
 	if ob, ok := d["object-src"]; ok {
-		flag("object-src", ob, &otherIssues)
+		flag("object-src", ob, false, &otherIssues)
 	}
 	switch {
 	case len(scriptIssues) > 0:
@@ -149,29 +219,47 @@ func checkCSP(h http.Header, _ bool) Result {
 func checkFraming(h http.Header, _ bool) Result {
 	const name = "X-Frame-Options / frame-ancestors"
 	const fix = "Content-Security-Policy: frame-ancestors 'self'   (or X-Frame-Options: SAMEORIGIN)"
-	if fa, ok := parseCSP(get(h, "Content-Security-Policy"))["frame-ancestors"]; ok {
-		for _, s := range fa {
-			if s == "*" {
-				return result(name, 15, 0, "frame-ancestors "+strings.Join(fa, " "), "frame-ancestors * lets any site frame this page", "Use: "+fix)
-			}
+	wildcard := ""
+	for _, d := range policies(h) {
+		fa, ok := d["frame-ancestors"]
+		if !ok {
+			continue
 		}
-		return result(name, 15, 1, "frame-ancestors "+strings.Join(fa, " "), "framing restricted by CSP frame-ancestors", "")
+		val := "frame-ancestors " + strings.Join(fa, " ")
+		open := false
+		for _, s := range fa {
+			open = open || isWildcard(s)
+		}
+		if !open {
+			return result(name, 15, 1, val, "framing restricted by CSP frame-ancestors", "")
+		}
+		wildcard = val
+	}
+	if wildcard != "" { // browsers ignore X-Frame-Options when frame-ancestors is set
+		return result(name, 15, 0, wildcard, "frame-ancestors allows any site to frame this page", "Use: "+fix)
 	}
 	v := get(h, "X-Frame-Options")
-	switch strings.ToUpper(v) {
-	case "DENY", "SAMEORIGIN":
-		return result(name, 15, 1, v, "framing restricted by X-Frame-Options", "")
-	case "":
+	if v == "" {
 		return result(name, 15, 0, v, "no clickjacking protection", "Add: "+fix)
 	}
-	return result(name, 15, 0, v, "unsupported X-Frame-Options value (ALLOW-FROM is obsolete)", "Use: "+fix)
+	values := tokens(v)
+	valid := len(values) > 0
+	for _, t := range values {
+		u := strings.ToUpper(t)
+		valid = valid && (u == "DENY" || u == "SAMEORIGIN")
+	}
+	if !valid {
+		return result(name, 15, 0, v, "unsupported X-Frame-Options value (ALLOW-FROM is obsolete)", "Use: "+fix)
+	}
+	return result(name, 15, 1, v, "framing restricted by X-Frame-Options", "")
 }
 
 func checkNosniff(h http.Header, _ bool) Result {
 	const name = "X-Content-Type-Options"
 	const fix = "X-Content-Type-Options: nosniff"
 	v := get(h, name)
-	if strings.EqualFold(v, "nosniff") {
+	// Fetch: only the first value decides.
+	if t := tokens(v); len(t) > 0 && strings.EqualFold(t[0], "nosniff") {
 		return result(name, 10, 1, v, "MIME sniffing disabled", "")
 	}
 	if v == "" {
@@ -206,13 +294,43 @@ func checkPermissions(h http.Header, _ bool) Result {
 	if v == "" {
 		return result(name, 10, 0, v, "header missing; powerful browser features are not restricted", "Add: "+fix)
 	}
+	if open := openFeatures(v); len(open) > 0 {
+		return result(name, 10, 0.5, v, "grants "+strings.Join(open, ", ")+" to every origin", "Use: "+fix)
+	}
 	return result(name, 10, 1, v, "browser features restricted", "")
+}
+
+var sensitiveFeatures = map[string]bool{
+	"camera": true, "microphone": true, "geolocation": true, "payment": true, "usb": true,
+	"serial": true, "bluetooth": true, "hid": true, "display-capture": true, "midi": true,
+}
+
+// openFeatures lists sensitive features whose allowlist contains *.
+func openFeatures(v string) []string {
+	var out []string
+	for _, d := range strings.Split(v, ",") {
+		name, list, ok := strings.Cut(strings.TrimSpace(d), "=")
+		if !ok || !sensitiveFeatures[name] {
+			continue
+		}
+		list, _, _ = strings.Cut(list, ";") // drop parameters
+		for _, t := range strings.Fields(strings.Trim(strings.TrimSpace(list), "()")) {
+			if t == "*" {
+				out = append(out, name)
+				break
+			}
+		}
+	}
+	return out
 }
 
 func checkCOOP(h http.Header, _ bool) Result {
 	const name = "Cross-Origin-Opener-Policy"
 	const fix = "Cross-Origin-Opener-Policy: same-origin"
-	v := get(h, name)
+	v := raw(h, name)
+	if len(h.Values(name)) > 1 {
+		return result(name, 5, 0, v, "header sent more than once, so browsers ignore it", "Send it once: "+fix)
+	}
 	switch strings.ToLower(v) {
 	case "same-origin":
 		return result(name, 5, 1, v, "window isolated from cross-origin openers", "")
@@ -227,7 +345,10 @@ func checkCOOP(h http.Header, _ bool) Result {
 func checkCORP(h http.Header, _ bool) Result {
 	const name = "Cross-Origin-Resource-Policy"
 	const fix = "Cross-Origin-Resource-Policy: same-origin"
-	v := get(h, name)
+	v := raw(h, name)
+	if len(h.Values(name)) > 1 {
+		return result(name, 5, 0, v, "header sent more than once, so browsers ignore it", "Send it once: "+fix)
+	}
 	switch strings.ToLower(v) {
 	case "same-origin", "same-site":
 		return result(name, 5, 1, v, "resources limited to same origin or site", "")
@@ -257,7 +378,7 @@ func checkCookies(h http.Header, https bool) Result {
 		if !c.HttpOnly {
 			miss = append(miss, "HttpOnly")
 		}
-		if c.SameSite == 0 || c.SameSite == http.SameSiteDefaultMode || (c.SameSite == http.SameSiteNoneMode && !c.Secure) {
+		if c.SameSite != http.SameSiteLaxMode && c.SameSite != http.SameSiteStrictMode {
 			miss = append(miss, "SameSite=Lax|Strict")
 		}
 		frac += float64(3-len(miss)) / 3
