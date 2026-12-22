@@ -50,6 +50,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		timeout  = fs.Duration("timeout", 10*time.Second, "per-request timeout")
 		follow   = fs.Bool("follow", true, "follow redirects; --follow=false grades the first response")
 		noColor  = fs.Bool("no-color", false, "disable colour (also off when piped or NO_COLOR is set)")
+		summary  = fs.Bool("summary", false, "one line per URL (grade, score, URL, worst failure), worst first")
+		compare  = fs.String("compare", "", "compare against a saved --json run at `old.json` and show what improved or got worse")
+		compl    = fs.String("completion", "", "print a shell completion script (bash)")
 		ver      = fs.Bool("version", false, "print version")
 	)
 	fs.Usage = func() {
@@ -62,6 +65,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
+	if *compl != "" {
+		if *compl != "bash" {
+			fmt.Fprintf(stderr, "unsupported shell %q (only bash)\n", *compl)
+			return 2
+		}
+		writeBashCompletion(stdout, fs)
+		return 0
+	}
 	if *ver {
 		fmt.Fprintln(stdout, "header-scanner", version)
 		return 0
@@ -70,6 +81,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(min) != 1 || !strings.Contains("ABCDF", min) {
 		fmt.Fprintf(stderr, "invalid --min-grade %q\n", *minGrade)
 		return 2
+	}
+
+	if *summary && *compare != "" {
+		fmt.Fprintln(stderr, "--summary and --compare cannot be combined")
+		return 2
+	}
+	var old []scanner.Report
+	if *compare != "" {
+		f, err := os.Open(*compare)
+		if err == nil {
+			old, err = scanner.LoadReports(f)
+			f.Close()
+		}
+		if err != nil {
+			fmt.Fprintln(stderr, "error:", err)
+			return 2
+		}
 	}
 
 	urls := fs.Args()
@@ -104,15 +132,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if rep.Grade > min && code == 0 { // letters sort A<B<...<F
 			code = 1
 		}
-		if !*asJSON {
+		if !*asJSON && !*summary && *compare == "" {
 			scanner.WriteText(stdout, rep, color)
 		}
+	}
+	var diffs []scanner.Diff
+	var dropped []string
+	if *compare != "" {
+		diffs, dropped = scanner.Compare(old, reports)
 	}
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		var v any
 		switch {
+		case *summary:
+			v = map[string]any{"summary": scanner.Summarize(reports), "errors": failures}
+		case *compare != "":
+			v = map[string]any{"compare": diffs, "not_rescanned": dropped, "errors": failures}
 		case len(urls) == 1 && len(reports) == 1:
 			v = reports[0]
 		case len(urls) == 1:
@@ -121,6 +158,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 			v = map[string]any{"reports": reports, "errors": failures}
 		}
 		enc.Encode(v)
+	}
+	if !*asJSON {
+		switch {
+		case *summary:
+			scanner.WriteSummary(stdout, scanner.Summarize(reports), color)
+		case *compare != "":
+			scanner.WriteCompare(stdout, diffs, dropped, color)
+		}
 	}
 	return code
 }

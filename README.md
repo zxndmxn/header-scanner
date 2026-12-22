@@ -1,8 +1,45 @@
 # header-scanner
 
-Scan a URL and grade its HTTP security headers, A to F, with the exact fix for each miss.
+Grades a website's HTTP security headers from A to F and tells you the exact header to add for each miss. A single static binary with no dependencies and no telemetry.
 
-**Language:** Go · **Interface:** CLI only · **Status:** v0.2.1
+```
+$ header-scanner https://kamas.dev
+https://kamas.dev
+Grade A  (94/100)  HTTP 200
+
+  [PASS] Strict-Transport-Security          20/20
+  [WARN] Content-Security-Policy            18.75/25
+         why: style-src allows 'unsafe-inline'
+         fix: remove 'unsafe-inline' from style-src (use nonces or hashes)
+  [PASS] X-Frame-Options / frame-ancestors  15/15
+  [PASS] X-Content-Type-Options             10/10
+  [PASS] Referrer-Policy                    10/10
+  [PASS] Permissions-Policy                 10/10
+  [PASS] Cross-Origin-Opener-Policy         5/5
+  [PASS] Cross-Origin-Resource-Policy       5/5
+```
+
+## Install
+
+Download the latest linux-amd64 binary from the releases page and check it:
+
+```
+sha256sum -c SHA256SUMS
+chmod +x header-scanner-linux-amd64
+sudo mv header-scanner-linux-amd64 /usr/local/bin/header-scanner
+```
+
+Or build it with Go 1.24 or newer:
+
+```
+go install github.com/zxndmxn/header-scanner@latest
+```
+
+Optional bash completion:
+
+```
+header-scanner --completion bash > ~/.local/share/bash-completion/completions/header-scanner
+```
 
 ## Usage
 
@@ -10,18 +47,40 @@ Scan a URL and grade its HTTP security headers, A to F, with the exact fix for e
 header-scanner [flags] URL...
   --json              emit JSON
   --file PATH         read URLs from a file (one per line, # comments), - for stdin
+  --summary           one line per URL, worst first
+  --compare old.json  show what improved or got worse against a saved --json run
   --min-grade B       lowest passing grade, A to F
   --timeout 10s       per-request timeout
   --follow=false      grade the first response instead of the redirect target
   --no-color          disable colour (also off when piped, with NO_COLOR set, or TERM=dumb)
+  --completion bash   print a bash completion script
   --version
 ```
 
-A URL without a scheme is treated as https. Redirects are followed (max 10) and the final response is graded. Only response headers are read; the body is never downloaded.
-
-Output is coloured only on a terminal. `--json` is never coloured.
+A URL without a scheme is treated as https. Redirects are followed (max 10) and the final response is graded. Only response headers are read; the body is never downloaded. Output is coloured only on a terminal. `--json` is never coloured.
 
 **Exit codes:** `0` every URL at or above `--min-grade`, `1` at least one below it, `2` usage or fetch error.
+
+### Summary
+
+For many URLs, `--summary` prints grade, score, URL and the check that lost the most points, lowest score first:
+
+```
+$ header-scanner --follow=false --summary https://kamas.dev http://kamas.dev
+F    0  http://kamas.dev   Content-Security-Policy (-25)
+A   94  https://kamas.dev  Content-Security-Policy (-6)
+```
+
+### Compare
+
+Save a run, change your headers, then see what moved:
+
+```
+header-scanner --json https://example.com > old.json
+header-scanner --compare old.json https://example.com
+```
+
+Each URL shows the old and new grade, and every check that improved or got worse. URLs only in one of the two runs are listed as new or not rescanned. With `--json` the same data is emitted as `{"compare": [...], "not_rescanned": [...], "errors": [...]}`. `--compare` and `--summary` cannot be combined.
 
 ## What is graded (100 points)
 
@@ -46,25 +105,6 @@ CSP quality: a policy that allows `'unsafe-inline'`, `'unsafe-eval'` or a wildca
 
 Grades: A 90+, B 80+, C 65+, D 50+, F below.
 
-## Example
-
-```
-$ header-scanner https://kamas.dev
-https://kamas.dev
-Grade A  (94/100)  HTTP 200
-
-  [PASS] Strict-Transport-Security          20/20
-  [WARN] Content-Security-Policy            18.75/25
-         why: style-src allows 'unsafe-inline'
-         fix: remove 'unsafe-inline' from style-src (use nonces or hashes)
-  [PASS] X-Frame-Options / frame-ancestors  15/15
-  [PASS] X-Content-Type-Options             10/10
-  [PASS] Referrer-Policy                    10/10
-  [PASS] Permissions-Policy                 10/10
-  [PASS] Cross-Origin-Opener-Policy         5/5
-  [PASS] Cross-Origin-Resource-Policy       5/5
-```
-
 ## Rules
 - Small, single-purpose, works end to end before it grows.
 - Tests use local httptest servers only. No telemetry.
@@ -74,5 +114,9 @@ Grade A  (94/100)  HTTP 200
 
 ```
 go build -o header-scanner .
-go test ./...
+go test -race ./...
 ```
+
+## License
+
+MIT
