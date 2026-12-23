@@ -1,8 +1,12 @@
 # header-scanner
 
-By [zxndmxn](https://github.com/zxndmxn) · [kamas.dev](https://kamas.dev)
+**Grades a site's security headers A to F and hands you the fix for each miss.**
 
-Grades a website's HTTP security headers from A to F and tells you the exact header to add for each miss. A single static binary with no dependencies and no telemetry.
+<img src="docs/hero.svg" width="480" alt="A report card giving kamas.dev an A, 94 of 100">
+
+One static binary, no dependencies, no telemetry. It reads response headers and never downloads the body.
+
+## Try it
 
 ```
 $ header-scanner https://kamas.dev
@@ -23,7 +27,7 @@ Grade A  (94/100)  HTTP 200
 
 ## Install
 
-Download the latest linux-amd64 binary from the releases page and check it:
+Grab the linux-amd64 binary from the releases page, then:
 
 ```
 sha256sum -c SHA256SUMS
@@ -31,20 +35,20 @@ chmod +x header-scanner-linux-amd64
 sudo mv header-scanner-linux-amd64 /usr/local/bin/header-scanner
 ```
 
-Or build it with Go 1.26.12 or newer (an older Go 1.21+ downloads it automatically):
+Or with Go 1.26.12+: `go install github.com/zxndmxn/header-scanner@latest`
+
+## Use
 
 ```
-go install github.com/zxndmxn/header-scanner@latest
+header-scanner https://example.com
+header-scanner --summary --file urls.txt          # worst first
+header-scanner --min-grade B https://example.com  # exit 1 below B
+header-scanner --json https://example.com > old.json
+header-scanner --compare old.json https://example.com
 ```
 
-Optional bash completion:
-
-```
-mkdir -p ~/.local/share/bash-completion/completions
-header-scanner --completion bash > ~/.local/share/bash-completion/completions/header-scanner
-```
-
-## Usage
+<details>
+<summary><b>All flags, proxies and exit codes</b></summary>
 
 ```
 header-scanner [flags] URL...
@@ -69,6 +73,11 @@ A URL without a scheme is treated as https. Redirects are followed (max 10) and 
 
 **Exit codes:** `0` every URL at or above `--min-grade`, `1` at least one below it, `2` usage or fetch error.
 
+</details>
+
+<details>
+<summary><b>Summary and compare</b></summary>
+
 ### Summary
 
 For many URLs, `--summary` prints grade, score, URL and the check that lost the most points, lowest score first:
@@ -90,7 +99,10 @@ header-scanner --compare old.json https://example.com
 
 Each URL shows the old and new grade, and every check that improved or got worse. URLs only in one of the two runs are listed as new or not rescanned. With `--json` the same data is emitted as `{"compare": [...], "not_rescanned": [...], "errors": [...]}`. `--compare` and `--summary` cannot be combined.
 
-## What is graded (100 points)
+</details>
+
+<details>
+<summary><b>What is graded</b></summary>
 
 | Header | Pts | Full marks | Half marks |
 |---|---|---|---|
@@ -116,12 +128,15 @@ Not scored, warn only: `Server` and `X-Powered-By` headers that carry a version 
 
 Grades: A 90+, B 80+, C 65+, D 50+, F below.
 
-## Rules
-- Small, single-purpose, works end to end before it grows.
-- Tests use local httptest servers only. No telemetry.
-- Use only on systems you own or are authorized to test.
+</details>
 
-## Build
+<details>
+<summary><b>Bash completion, build and test</b></summary>
+
+```
+mkdir -p ~/.local/share/bash-completion/completions
+header-scanner --completion bash > ~/.local/share/bash-completion/completions/header-scanner
+``````
 
 ```
 go build -o header-scanner .
@@ -136,6 +151,10 @@ GOTOOLCHAIN=go1.26.12 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
   go build -trimpath -ldflags "-s -w -X main.version=v0.3.1" -o header-scanner-linux-amd64 .
 ```
 
-## License
+</details>
 
-MIT
+---
+
+Use it only on systems you own or are authorized to test.
+
+By [zxndmxn](https://github.com/zxndmxn) · [kamas.dev](https://kamas.dev) · [MIT](LICENSE)
