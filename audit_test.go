@@ -114,3 +114,24 @@ func TestFlagsAfterURLAndNegativeTimeout(t *testing.T) {
 		}
 	}
 }
+
+func TestByteOrderMarkInURLFile(t *testing.T) {
+	const bom = "\ufeff"
+	cases := map[string][]string{
+		bom + "https://a.example\r\nhttps://b.example\r\n": {"https://a.example", "https://b.example"},
+		bom + "# comment\nhttps://a.example\n":             {"https://a.example"},
+		bom:                                                nil,
+		"":                                                 nil,
+		"x":                                                {"x"},
+	}
+	for in, want := range cases {
+		p := filepath.Join(t.TempDir(), "urls.txt")
+		if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, skipped, err := readURLs(p)
+		if err != nil || len(skipped) != 0 || strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("%q: got %q skipped %v err %v, want %q", in, got, skipped, err, want)
+		}
+	}
+}

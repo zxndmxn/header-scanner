@@ -124,6 +124,8 @@ Not scored, warn only: `Server` and `X-Powered-By` headers that carry a version 
 
 **Framing and features.** The sensitive features for Permissions-Policy are camera, microphone, geolocation, payment, usb, serial, bluetooth, hid, display-capture and midi. A frame-ancestors wildcard (`*`, `https:`, `https://*`) scores nothing.
 
+**Referrer-Policy.** With several values, the last one browsers recognise is graded.
+
 **Repeated headers.** HSTS uses the first header only (RFC 6797 8.1). A repeated `Cross-Origin-Opener-Policy` or `Cross-Origin-Resource-Policy` scores nothing, because browsers ignore it. Identical repeats of other headers count once.
 
 Grades: A 90+, B 80+, C 65+, D 50+, F below.
@@ -136,7 +138,7 @@ Grades: A 90+, B 80+, C 65+, D 50+, F below.
 ```
 mkdir -p ~/.local/share/bash-completion/completions
 header-scanner --completion bash > ~/.local/share/bash-completion/completions/header-scanner
-``````
+```
 
 ```
 go build -o header-scanner .
@@ -146,9 +148,9 @@ go test -race ./...
 To rebuild a release binary byte for byte, use a clean checkout of its tag:
 
 ```
-git checkout v0.3.1
+git checkout v0.3.2
 GOTOOLCHAIN=go1.26.12 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-  go build -trimpath -ldflags "-s -w -X main.version=v0.3.1" -o header-scanner-linux-amd64 .
+  go build -trimpath -ldflags "-s -w -X main.version=v0.3.2" -o header-scanner-linux-amd64 .
 ```
 
 </details>

@@ -232,6 +232,10 @@ func readURLs(path string) (urls []string, skipped []failure, err error) {
 		r, name = f, scanner.Clean(path, 200)
 	}
 	br := bufio.NewReaderSize(r, maxLine)
+	// Windows editors may start the file with a UTF-8 byte order mark.
+	if b, _ := br.Peek(3); string(b) == "\ufeff" {
+		br.Discard(3)
+	}
 	for n := 1; ; n++ {
 		b, more, err := br.ReadLine()
 		if err == io.EOF {

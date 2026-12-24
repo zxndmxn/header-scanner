@@ -130,3 +130,22 @@ func TestPermissionsWildcardAndSameSiteNone(t *testing.T) {
 }
 
 var _ = http.Header{}
+
+func TestReferrerLastRecognisedTokenWins(t *testing.T) {
+	cases := []struct {
+		value string
+		want  Status
+	}{
+		{"no-referrer, some-future-policy", Pass},
+		{"strict-origin-when-cross-origin, ", Pass},
+		{"origin, some-future-policy", Warn},
+		{"no-referrer, unsafe-url, some-future-policy", Fail},
+		{"some-future-policy", Fail},
+		{",", Fail},
+	}
+	for _, c := range cases {
+		if got := checkReferrer(hdr("Referrer-Policy", c.value), true).Status; got != c.want {
+			t.Errorf("%q: got %s want %s", c.value, got, c.want)
+		}
+	}
+}

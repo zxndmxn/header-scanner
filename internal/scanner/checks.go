@@ -275,16 +275,19 @@ func checkReferrer(h http.Header, _ bool) Result {
 	if v == "" {
 		return result(name, 10, 0, v, "header missing; relies on the browser default", "Add: "+fix)
 	}
-	// The last recognised token wins per the spec.
-	toks := strings.Split(v, ",")
-	last := strings.ToLower(strings.TrimSpace(toks[len(toks)-1]))
-	switch last {
-	case "no-referrer", "same-origin", "strict-origin", "strict-origin-when-cross-origin":
-		return result(name, 10, 1, v, "limits referrer leakage", "")
-	case "origin", "origin-when-cross-origin", "no-referrer-when-downgrade":
-		return result(name, 10, 0.5, v, last+" still leaks the origin or full URL to other sites", "Use: "+fix)
+	// The last recognised token wins; browsers skip the ones they do not know.
+	toks := tokens(v)
+	for i := len(toks) - 1; i >= 0; i-- {
+		switch t := strings.ToLower(toks[i]); t {
+		case "no-referrer", "same-origin", "strict-origin", "strict-origin-when-cross-origin":
+			return result(name, 10, 1, v, "limits referrer leakage", "")
+		case "origin", "origin-when-cross-origin", "no-referrer-when-downgrade":
+			return result(name, 10, 0.5, v, t+" still leaks the origin or full URL to other sites", "Use: "+fix)
+		case "unsafe-url":
+			return result(name, 10, 0, v, "policy unsafe-url leaks full URLs", "Use: "+fix)
+		}
 	}
-	return result(name, 10, 0, v, "policy "+last+" leaks full URLs or is not recognised", "Use: "+fix)
+	return result(name, 10, 0, v, "no recognised policy; relies on the browser default", "Use: "+fix)
 }
 
 func checkPermissions(h http.Header, _ bool) Result {
