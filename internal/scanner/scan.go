@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -55,13 +56,17 @@ func Evaluate(h http.Header, https bool) (int, string, []Result) {
 	return score, Grade(score), rs
 }
 
+// schemeRe matches a scheme at the start. "://" later on, say in a query, is
+// not one.
+var schemeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+
 // Normalize adds https:// when no scheme is given and rejects other schemes.
 func Normalize(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", errors.New("empty URL")
 	}
-	if !strings.Contains(raw, "://") {
+	if !schemeRe.MatchString(raw) {
 		raw = "https://" + raw
 	}
 	u, err := url.Parse(raw)

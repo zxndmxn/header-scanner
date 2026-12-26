@@ -297,10 +297,28 @@ func checkPermissions(h http.Header, _ bool) Result {
 	if v == "" {
 		return result(name, 10, 0, v, "header missing; powerful browser features are not restricted", "Add: "+fix)
 	}
+	if !validPolicy(v) {
+		return result(name, 10, 0, v, "not valid Permissions-Policy syntax, so browsers ignore the whole header", "Use: "+fix)
+	}
 	if open := openFeatures(v); len(open) > 0 {
 		return result(name, 10, 0.5, v, "grants "+strings.Join(open, ", ")+" to every origin", "Use: "+fix)
 	}
 	return result(name, 10, 1, v, "browser features restricted", "")
+}
+
+// memberRe is one member of a structured dictionary: a key, then "=value",
+// parameters or nothing.
+var memberRe = regexp.MustCompile(`^[a-z*][a-z0-9_.*-]*([=;].*)?$`)
+
+// validPolicy rejects headers browsers cannot parse, such as the old
+// Feature-Policy form "camera 'none'".
+func validPolicy(v string) bool {
+	for _, d := range strings.Split(v, ",") {
+		if !memberRe.MatchString(strings.TrimSpace(d)) {
+			return false
+		}
+	}
+	return true
 }
 
 var sensitiveFeatures = map[string]bool{
@@ -334,7 +352,9 @@ func checkCOOP(h http.Header, _ bool) Result {
 	if len(h.Values(name)) > 1 {
 		return result(name, 5, 0, v, "header sent more than once, so browsers ignore it", "Send it once: "+fix)
 	}
-	switch strings.ToLower(v) {
+	// Parameters such as report-to do not change the policy.
+	token, _, _ := strings.Cut(v, ";")
+	switch strings.ToLower(strings.TrimSpace(token)) {
 	case "same-origin":
 		return result(name, 5, 1, v, "window isolated from cross-origin openers", "")
 	case "same-origin-allow-popups":

@@ -65,7 +65,36 @@ type failure struct {
 	Error string `json:"error"`
 }
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+func main() {
+	out := &checkedWriter{w: os.Stdout}
+	color := isTTY
+	isTTY = func(w io.Writer) bool { return w == io.Writer(out) && color(os.Stdout) }
+	code := run(os.Args[1:], out, os.Stderr)
+	os.Exit(out.exit(code, os.Stderr))
+}
+
+// checkedWriter remembers the first write error, so a report that was never
+// delivered does not exit as a pass.
+type checkedWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (c *checkedWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	if err != nil && c.err == nil {
+		c.err = err
+	}
+	return n, err
+}
+
+func (c *checkedWriter) exit(code int, stderr io.Writer) int {
+	if c.err == nil {
+		return code
+	}
+	fmt.Fprintln(stderr, "error: writing output:", scanner.CleanError(c.err.Error()))
+	return 2
+}
 
 // Exit codes: 0 all at or above --min-grade, 1 a grade below it, 2 usage or fetch error.
 func run(args []string, stdout, stderr io.Writer) int {
@@ -140,7 +169,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	urls := fs.Args()
-	var failures []failure
+	failures := []failure{} // never null in JSON
 	if *file != "" {
 		more, skipped, err := readURLs(*file)
 		if err != nil {
@@ -148,7 +177,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		urls = append(urls, more...)
-		failures = skipped
+		failures = append(failures, skipped...)
 	}
 	total := len(urls) + len(failures)
 	if total == 0 {
@@ -188,6 +217,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var dropped []string
 	if *compare != "" {
 		diffs, dropped = scanner.Compare(old, reports)
+		if diffs == nil {
+			diffs = []scanner.Diff{}
+		}
+		if dropped == nil {
+			dropped = []string{}
+		}
 	}
 	if *asJSON {
 		enc := json.NewEncoder(stdout)

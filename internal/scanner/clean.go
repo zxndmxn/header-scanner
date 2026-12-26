@@ -38,7 +38,7 @@ func RedactURL(raw string) string {
 		return Clean(raw, maxURL)
 	}
 	full, added := raw, false
-	if !strings.Contains(full, "://") {
+	if !schemeRe.MatchString(strings.TrimSpace(full)) {
 		full, added = "https://"+full, true
 	}
 	u, err := url.Parse(strings.TrimSpace(full))
