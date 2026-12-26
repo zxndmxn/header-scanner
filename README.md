@@ -4,7 +4,7 @@
 
 <img src="docs/hero.svg" width="480" alt="A report card giving kamas.dev an A, 94 of 100">
 
-One static binary, no dependencies, no telemetry. It reads response headers and never downloads the body.
+One static binary, no runtime dependencies, no telemetry. It reads response headers and never downloads the body.
 
 ## Try it
 
@@ -27,15 +27,18 @@ Grade A  (94/100)  HTTP 200
 
 ## Install
 
-Grab the linux-amd64 binary from the releases page, then:
+Download the Linux amd64 binary and verify its checksum.
 
 ```
+release=https://github.com/zxndmxn/header-scanner/releases/download/v0.3.3
+curl -fsSLO "$release/header-scanner-linux-amd64"
+curl -fsSLO "$release/SHA256SUMS"
 sha256sum -c SHA256SUMS
 chmod +x header-scanner-linux-amd64
 sudo mv header-scanner-linux-amd64 /usr/local/bin/header-scanner
 ```
 
-Or with Go 1.26.12+: `go install github.com/zxndmxn/header-scanner@latest`
+With Go 1.26.12 or newer, run `go install github.com/zxndmxn/header-scanner@v0.3.3`.
 
 ## Use
 
@@ -148,9 +151,9 @@ go test -race ./...
 To rebuild a release binary byte for byte, use a clean checkout of its tag:
 
 ```
-git checkout v0.3.2
+git checkout v0.3.3
 GOTOOLCHAIN=go1.26.12 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-  go build -trimpath -ldflags "-s -w -X main.version=v0.3.2" -o header-scanner-linux-amd64 .
+  go build -trimpath -ldflags "-s -w -X main.version=v0.3.3" -o header-scanner-linux-amd64 .
 ```
 
 </details>
@@ -158,5 +161,7 @@ GOTOOLCHAIN=go1.26.12 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 ---
 
 Use it only on systems you own or are authorized to test.
+
+[Third-party license notices](THIRD_PARTY_NOTICES).
 
 By [zxndmxn](https://github.com/zxndmxn) · [kamas.dev](https://kamas.dev) · [MIT](LICENSE)
