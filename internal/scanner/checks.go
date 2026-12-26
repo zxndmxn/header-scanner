@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/dunglas/httpsfv"
 )
 
 // Status of a single header check.
@@ -293,56 +295,50 @@ func checkReferrer(h http.Header, _ bool) Result {
 func checkPermissions(h http.Header, _ bool) Result {
 	const name = "Permissions-Policy"
 	const fix = "Permissions-Policy: camera=(), microphone=(), geolocation=()"
-	v := get(h, name)
+	v := raw(h, name)
 	if v == "" {
 		return result(name, 10, 0, v, "header missing; powerful browser features are not restricted", "Add: "+fix)
 	}
-	if !validPolicy(v) {
+	policy, err := httpsfv.UnmarshalDictionary(h.Values(name))
+	if err != nil {
 		return result(name, 10, 0, v, "not valid Permissions-Policy syntax, so browsers ignore the whole header", "Use: "+fix)
 	}
-	if open := openFeatures(v); len(open) > 0 {
+	var open []string
+	for _, feature := range policy.Names() {
+		member, _ := policy.Get(feature)
+		var items []httpsfv.Item
+		switch value := member.(type) {
+		case httpsfv.Item:
+			items = []httpsfv.Item{value}
+		case httpsfv.InnerList:
+			items = value.Items
+		}
+		wildcard := false
+		for _, item := range items {
+			switch value := item.Value.(type) {
+			case string:
+				continue // quoted origin
+			case httpsfv.Token:
+				if value == "*" || value == "self" {
+					wildcard = wildcard || value == "*"
+					continue
+				}
+			}
+			return result(name, 10, 0, v, "invalid allowlist for "+feature, "Use: "+fix)
+		}
+		if wildcard && sensitiveFeatures[feature] {
+			open = append(open, feature)
+		}
+	}
+	if len(open) > 0 {
 		return result(name, 10, 0.5, v, "grants "+strings.Join(open, ", ")+" to every origin", "Use: "+fix)
 	}
 	return result(name, 10, 1, v, "browser features restricted", "")
 }
 
-// memberRe is one member of a structured dictionary: a key, then "=value",
-// parameters or nothing.
-var memberRe = regexp.MustCompile(`^[a-z*][a-z0-9_.*-]*([=;].*)?$`)
-
-// validPolicy rejects headers browsers cannot parse, such as the old
-// Feature-Policy form "camera 'none'".
-func validPolicy(v string) bool {
-	for _, d := range strings.Split(v, ",") {
-		if !memberRe.MatchString(strings.TrimSpace(d)) {
-			return false
-		}
-	}
-	return true
-}
-
 var sensitiveFeatures = map[string]bool{
 	"camera": true, "microphone": true, "geolocation": true, "payment": true, "usb": true,
 	"serial": true, "bluetooth": true, "hid": true, "display-capture": true, "midi": true,
-}
-
-// openFeatures lists sensitive features whose allowlist contains *.
-func openFeatures(v string) []string {
-	var out []string
-	for _, d := range strings.Split(v, ",") {
-		name, list, ok := strings.Cut(strings.TrimSpace(d), "=")
-		if !ok || !sensitiveFeatures[name] {
-			continue
-		}
-		list, _, _ = strings.Cut(list, ";") // drop parameters
-		for _, t := range strings.Fields(strings.Trim(strings.TrimSpace(list), "()")) {
-			if t == "*" {
-				out = append(out, name)
-				break
-			}
-		}
-	}
-	return out
 }
 
 func checkCOOP(h http.Header, _ bool) Result {
